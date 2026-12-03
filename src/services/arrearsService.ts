@@ -1,7 +1,7 @@
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { StudentCrossYearArrears, StudentYearlyArrears, BillStatus, Student, StudentEnrollment, Bill } from '../types/database';
 import { localStore } from './dataStore';
-import { isUpcomingSPPMonth } from './billingService';
+import { isUpcomingSPPMonth, SPP_MONTHS } from './billingService';
 
 export const arrearsService = {
   async getCrossYearArrears(filters: {
@@ -10,6 +10,7 @@ export const arrearsService = {
     unit?: string | 'ALL';
     grade?: string | 'ALL';
     search?: string;
+    upToMonth?: string; // 'AUTO' (default: bulan berjalan) atau nama bulan ('Juli'..'Juni')
   } = {}): Promise<StudentCrossYearArrears[]> {
     if (!isSupabaseConfigured) {
       let students = localStore.getStudents();
@@ -305,7 +306,20 @@ export const arrearsService = {
         const catName = catObj?.name || 'Tagihan';
         const yrObj = yearMap.get(bill.academic_year_id);
         const isSpp = catName.toLowerCase().includes('spp') || catName.toLowerCase().includes('syahriyyah');
-        const isUpcoming = isSpp && isUpcomingSPPMonth(bill.billing_period, yrObj);
+        let isUpcoming = false;
+        if (isSpp) {
+          if (filters.upToMonth && filters.upToMonth !== 'AUTO') {
+            const targetIdx = SPP_MONTHS.findIndex((m) => m.toLowerCase() === filters.upToMonth!.toLowerCase());
+            const billIdx = SPP_MONTHS.findIndex((m) => m.toLowerCase() === (bill.billing_period || '').toLowerCase());
+            if (targetIdx !== -1 && billIdx !== -1) {
+              isUpcoming = billIdx > targetIdx;
+            } else {
+              isUpcoming = isUpcomingSPPMonth(bill.billing_period, yrObj);
+            }
+          } else {
+            isUpcoming = isUpcomingSPPMonth(bill.billing_period, yrObj);
+          }
+        }
 
         if (isUpcoming && calcStatus !== 'Lunas' && calcStatus !== 'Bebas') {
           calcStatus = 'Akan Berlangsung';

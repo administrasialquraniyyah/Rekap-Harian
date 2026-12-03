@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { arrearsService } from '../services/arrearsService';
+import { SPP_MONTHS } from '../services/billingService';
 import { excelService } from '../services/excelService';
 import { StudentCrossYearArrears, StudentYearlyArrears } from '../types/database';
 import { StudentArrearsCardModal } from '../components/StudentArrearsCardModal';
@@ -33,6 +34,7 @@ export const CrossYearArrearsPage: React.FC = () => {
   const [unitFilter, setUnitFilter] = useState<'ALL' | 'SMP IT' | 'SMA IT'>('ALL');
   const [gradeFilter, setGradeFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'menunggak' | 'lunas'>('menunggak');
+  const [upToMonthFilter, setUpToMonthFilter] = useState<string>('AUTO');
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
 
@@ -55,6 +57,7 @@ export const CrossYearArrearsPage: React.FC = () => {
         unit: unitFilter,
         grade: gradeFilter,
         search: debouncedSearch || undefined,
+        upToMonth: upToMonthFilter,
       });
 
       setArrearsData(data);
@@ -68,7 +71,7 @@ export const CrossYearArrearsPage: React.FC = () => {
 
   useEffect(() => {
     loadArrears();
-  }, [academicYearFilter, unitFilter, gradeFilter, debouncedSearch, refreshKey]);
+  }, [academicYearFilter, unitFilter, gradeFilter, debouncedSearch, upToMonthFilter, refreshKey]);
 
   // Filter by payment status (Menunggak vs Lunas)
   const filteredData = arrearsData.filter((item) => {
@@ -137,7 +140,7 @@ export const CrossYearArrearsPage: React.FC = () => {
         </div>
 
         {/* Compact Filters */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 border-t border-slate-100">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-1 border-t border-slate-100">
           <div className="relative col-span-2 sm:col-span-1">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
             <input
@@ -185,6 +188,26 @@ export const CrossYearArrearsPage: React.FC = () => {
               <option value="menunggak">Hanya Menunggak</option>
               <option value="ALL">Semua (Termasuk Lunas)</option>
               <option value="lunas">Hanya Lunas</option>
+            </select>
+          </div>
+
+          <div>
+            <select
+              value={upToMonthFilter}
+              onChange={(e) => setUpToMonthFilter(e.target.value)}
+              title="Pilih batas bulan SPP yang ingin ditagihkan (termasuk bulan yang belum berjalan)"
+              className={`w-full py-1.5 px-2 text-xs font-bold rounded-lg border focus:outline-none focus:ring-1 focus:ring-amber-600 ${
+                upToMonthFilter !== 'AUTO'
+                  ? 'bg-amber-50 border-amber-300 text-amber-900'
+                  : 'border-slate-200 bg-white text-slate-700'
+              }`}
+            >
+              <option value="AUTO">📅 Bulan Berjalan (Otomatis)</option>
+              {SPP_MONTHS.map((m) => (
+                <option key={m} value={m}>
+                  Tagihkan s.d. {m}
+                </option>
+              ))}
             </select>
           </div>
         </div>
