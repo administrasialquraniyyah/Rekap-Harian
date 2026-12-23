@@ -120,9 +120,7 @@ export async function scrapeBpiTransactions(options = {}) {
       console.log('ℹ️ Kredensial BPI tidak diset, menggunakan mock data yang disediakan untuk pengujian.');
       return options.mockTransactions;
     }
-    console.warn('⚠️ Peringatan: BPI_USERNAME atau BPI_PASSWORD belum diset.');
-    console.warn('   Pastikan kredensial BPI telah dikonfigurasi di GitHub Secrets / .env.');
-    return [];
+    throw new Error('BPI_USERNAME atau BPI_PASSWORD belum diset di GitHub Secrets / .env.');
   }
 
   const browser = await chromium.launch({
@@ -146,41 +144,65 @@ export async function scrapeBpiTransactions(options = {}) {
     const currentUrl = page.url();
     console.log(`🔗 URL saat ini: ${currentUrl}`);
 
-    const hasLoginForm = await page.$('input[type="password"]');
+    const hasLoginForm = await page.$('#password, input[type="password"]');
     if (hasLoginForm) {
-      console.log('🔑 Terdeteksi form login BPI Maja. Memasukkan kredensial...');
+      console.log('🔑 Terdeteksi form login BPI Maja (SSO Keycloak). Memasukkan kredensial...');
       
-      // Mengisi form login (selector fleksibel untuk Angular Maja X)
-      const usernameInput = await page.$('input[type="text"], input[type="email"], input[name="username"], input[name="email"], input[formcontrolname="username"]');
-      const passwordInput = await page.$('input[type="password"]');
+      // Mengisi form login (prioritas selector Keycloak account.makaramas.com & fallback umum)
+      const usernameInput = await page.$('#username, input[name="username"], input[name="email"], input[type="text"], input[type="email"]');
+      const passwordInput = await page.$('#password, input[name="password"], input[type="password"]');
 
-      if (usernameInput && passwordInput) {
-        await usernameInput.fill(username);
-        await passwordInput.fill(password);
-
-        // Cari tombol submit
-        const submitBtn = await page.$('button[type="submit"], button:has-text("Login"), button:has-text("Masuk")');
-        if (submitBtn) {
-          await Promise.all([
-            page.waitForNavigation({ waitUntil: 'networkidle', timeout: 30000 }).catch(() => {}),
-            submitBtn.click()
-          ]);
-          console.log('✅ Berhasil mengirim form login.');
-        }
+      if (!usernameInput || !passwordInput) {
+        throw new Error('Field username atau password tidak ditemukan pada halaman login BPI.');
       }
+
+      await usernameInput.fill(username);
+      await passwordInput.fill(password);
+
+      // Cari tombol submit
+      const submitBtn = await page.$('#kc-login, button[type="submit"], input[type="submit"], button:has-text("Sign In"), button:has-text("Login"), button:has-text("Masuk")');
+      if (!submitBtn) {
+        throw new Error('Tombol submit login (#kc-login) tidak ditemukan pada halaman login BPI.');
+      }
+
+      await Promise.all([
+        page.waitForNavigation({ waitUntil: 'networkidle', timeout: 45000 }).catch(() => {}),
+        submitBtn.click()
+      ]);
+      await page.waitForTimeout(3000);
+
+      const postLoginUrl = page.url();
+      console.log(`🔗 URL setelah login: ${postLoginUrl}`);
+
+      if (postLoginUrl.includes('account.makaramas.com')) {
+        const alertText = await page.evaluate(() => {
+          const el = document.querySelector('#input-error, .kc-feedback-text, [role="alert"], .pf-m-error');
+          return el ? el.textContent?.trim() : '';
+        });
+        throw new Error(
+          `Login BPI Maja gagal atau tertahan di halaman autentikasi${alertText ? `: ${alertText}` : ' (periksa BPI_USERNAME & BPI_PASSWORD di GitHub Secrets, atau apakah memerlukan OTP/verifikasi)'}`
+        );
+      }
+      console.log('✅ Berhasil login ke portal BPI Maja.');
     }
 
     // 2. Navigasi / Tunggu tabel pembayaran render
     console.log('⏳ Menunggu data transaksi termuat...');
-    await page.waitForTimeout(3000);
+    await page.waitForSelector('table tbody tr, mat-row, [role="row"]', { timeout: 15000 }).catch(() => {});
+    await page.waitForTimeout(2000);
 
-    // Ambil baris tabel mutasi transaksi
-    const rows = await page.$$('table tbody tr');
+    // Ambil baris tabel mutasi transaksi (mendukung HTML table & Angular Material / ARIA table)
+    let rows = await page.$$('table tbody tr');
+    let cellSelector = 'td';
+    if (rows.length === 0) {
+      rows = await page.$$('mat-table mat-row, [role="rowgroup"] [role="row"]');
+      cellSelector = 'mat-cell, [role="cell"]';
+    }
     console.log(`📊 Ditemukan ${rows.length} baris di tabel pembayaran.`);
 
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
-      const cols = await row.$$eval('td', tds => tds.map(td => td.innerText.trim()));
+      const cols = await row.$$eval(cellSelector, els => els.map(el => (el.innerText || '').trim()));
       
       if (cols.length >= 4) {
         // Asumsi format kolom umum portal BPI (No Ref / Waktu / Identitas / Nominal / Status)
@@ -203,6 +225,7 @@ export async function scrapeBpiTransactions(options = {}) {
 
   } catch (err) {
     console.error('❌ Terjadi kesalahan saat scraping Playwright:', err.message);
+    throw err;
   } finally {
     await browser.close();
     console.log('🔒 Browser ditutup.');

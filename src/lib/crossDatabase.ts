@@ -177,10 +177,70 @@ export interface FoundationUnitFinancialSummary {
   collectionRate: number;
 }
 
+async function fetchAllPaginated(
+  client: NonNullable<typeof supabaseSDIT>,
+  table: string,
+  selectQuery: string,
+  academicYearId?: string | null
+): Promise<any[]> {
+  const allRows: any[] = [];
+  const pageSize = 1000;
+  let page = 0;
+  let hasMore = true;
+
+  while (hasMore) {
+    const from = page * pageSize;
+    const to = from + pageSize - 1;
+    let query = client.from(table).select(selectQuery).range(from, to);
+    if (academicYearId) {
+      query = query.eq('academic_year_id', academicYearId);
+    }
+    const { data, error } = await query;
+    if (error) throw error;
+
+    if (data && data.length > 0) {
+      allRows.push(...data);
+      if (data.length < pageSize) {
+        hasMore = false;
+      } else {
+        page++;
+      }
+    } else {
+      hasMore = false;
+    }
+  }
+
+  return allRows;
+}
+
+async function resolveAcademicYearId(
+  client: NonNullable<typeof supabaseSDIT>,
+  academicYearName?: string
+): Promise<{ id: string | null; name: string | null }> {
+  if (academicYearName) {
+    const { data } = await client
+      .from('academic_years')
+      .select('id, name')
+      .eq('name', academicYearName)
+      .maybeSingle();
+    if (data) return { id: data.id, name: data.name };
+    return { id: null, name: academicYearName };
+  }
+
+  const { data: active } = await client
+    .from('academic_years')
+    .select('id, name')
+    .eq('status', 'active')
+    .limit(1)
+    .maybeSingle();
+
+  return active ? { id: active.id, name: active.name } : { id: null, name: null };
+}
+
 /**
  * Menghitung rekapitulasi gabungan seluruh Yayasan (TK, SD, SMP, SMA)
  */
-export async function getFoundationConsolidatedSummary(): Promise<{
+export async function getFoundationConsolidatedSummary(academicYearName?: string): Promise<{
   units: FoundationUnitFinancialSummary[];
   grandTotal: {
     students: number;
@@ -189,6 +249,8 @@ export async function getFoundationConsolidatedSummary(): Promise<{
     arrears: number;
     collectionRate: number;
   };
+  academicYearLabel: string;
+  sditAvailable: boolean;
 }> {
   const unitsMap: Record<string, FoundationUnitFinancialSummary> = {
     'TK IT': { unit: 'TK IT', totalStudents: 0, totalBills: 0, totalPaid: 0, totalArrears: 0, collectionRate: 0 },
@@ -197,60 +259,79 @@ export async function getFoundationConsolidatedSummary(): Promise<{
     'SMA IT': { unit: 'SMA IT', totalStudents: 0, totalBills: 0, totalPaid: 0, totalArrears: 0, collectionRate: 0 },
   };
 
-  // 1. Ambil data SMP IT & SMA IT dari database utama
-  try {
-    const { data: enrSMP } = await supabase
-      .from('student_enrollments')
-      .select('student_id, unit');
-    
-    (enrSMP || []).forEach((e: any) => {
-      const u = e.unit === 'SMA IT' ? 'SMA IT' : 'SMP IT';
-      unitsMap[u].totalStudents++;
-    });
+  let resolvedYearLabel = academicYearName || 'Aktif';
+  let sditAvailable = false;
 
-    const { data: billsSMP } = await supabase
-      .from('bills')
-      .select('amount, status, student_id, payment_allocations(allocated_amount, payment:payments(status))');
-
-    const smpStudentUnitMap = new Map<string, string>();
-    (enrSMP || []).forEach((e: any) => smpStudentUnitMap.set(e.student_id, e.unit));
-
-    (billsSMP || []).forEach((b: any) => {
-      const u = smpStudentUnitMap.get(b.student_id) === 'SMA IT' ? 'SMA IT' : 'SMP IT';
-      const bAmt = Number(b.amount || 0);
-      const paid = (b.payment_allocations || [])
-        .filter((a: any) => a.payment?.status === 'valid')
-        .reduce((sum: number, a: any) => sum + Number(a.allocated_amount || 0), 0);
-
-      if (b.status !== 'Bebas') {
-        unitsMap[u].totalBills += bAmt;
-      }
-      unitsMap[u].totalPaid += paid;
-    });
-  } catch (err) {
-    console.warn('Error reading SMP/SMA for foundation summary:', err);
-  }
-
-  // 2. Ambil data TK IT & SD IT dari database kedua
-  if (supabaseSDIT) {
+  // Jalankan pengambilan data SMP/SMA dan TK/SD secara paralel
+  const loadSmpSma = async () => {
     try {
-      const { data: enrSD } = await supabaseSDIT
-        .from('student_enrollments')
-        .select('student_id, unit');
+      const yr = await resolveAcademicYearId(supabase, academicYearName);
+      if (yr.name && !academicYearName) resolvedYearLabel = yr.name;
+      if (!yr.id) return;
 
-      (enrSD || []).forEach((e: any) => {
-        const u = e.unit === 'TK IT' ? 'TK IT' : 'SD IT';
-        unitsMap[u].totalStudents++;
+      const [enrSMP, billsSMP] = await Promise.all([
+        fetchAllPaginated(supabase, 'student_enrollments', 'student_id, unit', yr.id),
+        fetchAllPaginated(
+          supabase,
+          'bills',
+          'amount, status, student_id, payment_allocations(allocated_amount, payment:payments(status))',
+          yr.id
+        ),
+      ]);
+
+      const smpStudentUnitMap = new Map<string, string>();
+      enrSMP.forEach((e: any) => {
+        const u = e.unit === 'SMA IT' ? 'SMA IT' : 'SMP IT';
+        if (!smpStudentUnitMap.has(e.student_id)) {
+          unitsMap[u].totalStudents++;
+        }
+        smpStudentUnitMap.set(e.student_id, u);
       });
 
-      const { data: billsSD } = await supabaseSDIT
-        .from('bills')
-        .select('amount, status, student_id, payment_allocations(allocated_amount, payment:payments(status))');
+      billsSMP.forEach((b: any) => {
+        const u = smpStudentUnitMap.get(b.student_id) === 'SMA IT' ? 'SMA IT' : 'SMP IT';
+        const bAmt = Number(b.amount || 0);
+        const paid = (b.payment_allocations || [])
+          .filter((a: any) => a.payment?.status === 'valid')
+          .reduce((sum: number, a: any) => sum + Number(a.allocated_amount || 0), 0);
+
+        if (b.status !== 'Bebas') {
+          unitsMap[u].totalBills += bAmt;
+        }
+        unitsMap[u].totalPaid += paid;
+      });
+    } catch (err) {
+      console.warn('Error reading SMP/SMA for foundation summary:', err);
+    }
+  };
+
+  const loadTkSd = async () => {
+    if (!supabaseSDIT) return;
+    try {
+      const yr = await resolveAcademicYearId(supabaseSDIT, academicYearName);
+      sditAvailable = true;
+      if (!yr.id) return;
+
+      const [enrSD, billsSD] = await Promise.all([
+        fetchAllPaginated(supabaseSDIT, 'student_enrollments', 'student_id, unit', yr.id),
+        fetchAllPaginated(
+          supabaseSDIT,
+          'bills',
+          'amount, status, student_id, payment_allocations(allocated_amount, payment:payments(status))',
+          yr.id
+        ),
+      ]);
 
       const sdStudentUnitMap = new Map<string, string>();
-      (enrSD || []).forEach((e: any) => sdStudentUnitMap.set(e.student_id, e.unit));
+      enrSD.forEach((e: any) => {
+        const u = e.unit === 'TK IT' ? 'TK IT' : 'SD IT';
+        if (!sdStudentUnitMap.has(e.student_id)) {
+          unitsMap[u].totalStudents++;
+        }
+        sdStudentUnitMap.set(e.student_id, u);
+      });
 
-      (billsSD || []).forEach((b: any) => {
+      billsSD.forEach((b: any) => {
         const u = sdStudentUnitMap.get(b.student_id) === 'TK IT' ? 'TK IT' : 'SD IT';
         const bAmt = Number(b.amount || 0);
         const paid = (b.payment_allocations || [])
@@ -265,7 +346,9 @@ export async function getFoundationConsolidatedSummary(): Promise<{
     } catch (err) {
       console.warn('Error reading TK/SD for foundation summary:', err);
     }
-  }
+  };
+
+  await Promise.all([loadSmpSma(), loadTkSd()]);
 
   // Hitung sisa tunggakan & rate
   const unitsArray = (['TK IT', 'SD IT', 'SMP IT', 'SMA IT'] as const).map((key) => {
@@ -284,5 +367,5 @@ export async function getFoundationConsolidatedSummary(): Promise<{
   };
   grandTotal.collectionRate = grandTotal.bills > 0 ? (grandTotal.paid / grandTotal.bills) * 100 : 0;
 
-  return { units: unitsArray, grandTotal };
+  return { units: unitsArray, grandTotal, academicYearLabel: resolvedYearLabel, sditAvailable };
 }

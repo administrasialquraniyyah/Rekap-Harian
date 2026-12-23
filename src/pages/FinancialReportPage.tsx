@@ -18,7 +18,7 @@ import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { SPP_MONTHS } from '../services/billingService';
 import { localStore } from '../services/dataStore';
 import * as XLSX from 'xlsx';
-import { getFoundationConsolidatedSummary, FoundationUnitFinancialSummary } from '../lib/crossDatabase';
+import { getFoundationConsolidatedSummary, FoundationUnitFinancialSummary, SDIT_PORTAL_URL } from '../lib/crossDatabase';
 
 export const FinancialReportPage: React.FC = () => {
   const { selectedAcademicYearId, selectedAcademicYear, showToast, refreshKey } = useApp();
@@ -33,16 +33,23 @@ export const FinancialReportPage: React.FC = () => {
       arrears: number;
       collectionRate: number;
     };
+    academicYearLabel: string;
+    sditAvailable: boolean;
   } | null>(null);
   const [isLoadingFoundation, setIsLoadingFoundation] = useState(false);
+  const [foundationError, setFoundationError] = useState<string | null>(null);
 
-  const loadFoundationData = async () => {
+  const loadFoundationData = async (yearName?: string) => {
     setIsLoadingFoundation(true);
+    setFoundationError(null);
     try {
-      const res = await getFoundationConsolidatedSummary();
+      const res = await getFoundationConsolidatedSummary(yearName ?? selectedAcademicYear?.name);
       setFoundationData(res);
     } catch (e: any) {
       console.error('Error loading foundation summary:', e);
+      const msg = e?.message || 'Gagal memuat konsolidasi yayasan';
+      setFoundationError(msg);
+      showToast('Gagal memuat konsolidasi yayasan: ' + msg, 'error');
     } finally {
       setIsLoadingFoundation(false);
     }
@@ -271,6 +278,12 @@ export const FinancialReportPage: React.FC = () => {
     loadReports();
   }, [selectedAcademicYearId, refreshKey]);
 
+  useEffect(() => {
+    if (activeReportTab === 'foundation') {
+      loadFoundationData(selectedAcademicYear?.name);
+    }
+  }, [activeReportTab, selectedAcademicYear?.name, refreshKey]);
+
   const handleExportCurrentTab = () => {
     let filename = `Laporan_Keuangan_${selectedAcademicYear?.name.replace('/', '-')}`;
     let rows: any[] = [];
@@ -295,32 +308,30 @@ export const FinancialReportPage: React.FC = () => {
         'SISA TUNGGAKAN (Rp)': c.remaining,
         'PERSENTASE (%)': c.percentage.toFixed(2) + '%',
       }));
-    } else {
-      if (activeReportTab === 'foundation') {
-        filename += '_Konsolidasi_Yayasan_4_Unit';
-        rows = (foundationData?.units || []).map((u, idx) => ({
-          'NO': idx + 1,
-          'UNIT': u.unit,
-          'JUMLAH SISWA': u.totalStudents,
-          'TOTAL TAGIHAN (Rp)': u.totalBills,
-          'TOTAL PEMASUKAN (Rp)': u.totalPaid,
-          'TOTAL TUNGGAKAN (Rp)': u.totalArrears,
-          'KOLEKTIBILITAS (%)': u.collectionRate.toFixed(2) + '%',
-        }));
-        if (foundationData?.grandTotal) {
-          rows.push({
-            'NO': '',
-            'UNIT': 'GRAND TOTAL YAYASAN',
-            'JUMLAH SISWA': foundationData.grandTotal.students,
-            'TOTAL TAGIHAN (Rp)': foundationData.grandTotal.bills,
-            'TOTAL PEMASUKAN (Rp)': foundationData.grandTotal.paid,
-            'TOTAL TUNGGAKAN (Rp)': foundationData.grandTotal.arrears,
-            'KOLEKTIBILITAS (%)': foundationData.grandTotal.collectionRate.toFixed(2) + '%',
-          });
-        }
-      } else {
-        filename += '_Per_Jenjang';
+    } else if (activeReportTab === 'foundation') {
+      filename += '_Konsolidasi_Yayasan_4_Unit';
+      rows = (foundationData?.units || []).map((u, idx) => ({
+        'NO': idx + 1,
+        'UNIT': u.unit,
+        'JUMLAH SISWA': u.totalStudents,
+        'TOTAL TAGIHAN (Rp)': u.totalBills,
+        'TOTAL PEMASUKAN (Rp)': u.totalPaid,
+        'TOTAL TUNGGAKAN (Rp)': u.totalArrears,
+        'KOLEKTIBILITAS (%)': u.collectionRate.toFixed(2) + '%',
+      }));
+      if (foundationData?.grandTotal) {
+        rows.push({
+          'NO': '',
+          'UNIT': 'GRAND TOTAL YAYASAN',
+          'JUMLAH SISWA': foundationData.grandTotal.students,
+          'TOTAL TAGIHAN (Rp)': foundationData.grandTotal.bills,
+          'TOTAL PEMASUKAN (Rp)': foundationData.grandTotal.paid,
+          'TOTAL TUNGGAKAN (Rp)': foundationData.grandTotal.arrears,
+          'KOLEKTIBILITAS (%)': foundationData.grandTotal.collectionRate.toFixed(2) + '%',
+        });
       }
+    } else {
+      filename += '_Per_Jenjang';
       rows = unitData.map((u, idx) => ({
         'NO': idx + 1,
         'JENJANG': u.unit,
@@ -393,7 +404,6 @@ export const FinancialReportPage: React.FC = () => {
         <button
           onClick={() => {
             setActiveReportTab('foundation');
-            if (!foundationData) loadFoundationData();
           }}
           className={`py-2 px-3 font-bold text-xs rounded-lg transition shrink-0 flex items-center gap-1.5 ${
             activeReportTab === 'foundation'
@@ -570,6 +580,207 @@ export const FinancialReportPage: React.FC = () => {
           </table>
         </div>
       </div>
+      )}
+
+      {activeReportTab === 'foundation' && (
+        <div className="space-y-3">
+          {/* Sub-header & Refresh */}
+          <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-amber-700 text-white flex items-center justify-center shrink-0">
+                <Building2 className="w-4 h-4" />
+              </div>
+              <div>
+                <h4 className="text-xs font-bold text-amber-950">
+                  Konsolidasi Keuangan Lintas Unit Yayasan Al-Qur'aniyyah
+                </h4>
+                <p className="text-[11px] text-amber-800">
+                  Gabungan real-time dari Database TK/SD IT &amp; SMP/SMA IT (T.A. {foundationData?.academicYearLabel || selectedAcademicYear?.name || 'Aktif'})
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <a
+                href={SDIT_PORTAL_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-2.5 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 text-[11px] font-bold transition"
+              >
+                Buka Portal TK &amp; SD IT ↗
+              </a>
+              <button
+                onClick={() => loadFoundationData(selectedAcademicYear?.name)}
+                disabled={isLoadingFoundation}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 disabled:opacity-60 text-white text-[11px] font-bold transition shadow-2xs"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isLoadingFoundation ? 'animate-spin' : ''}`} />
+                <span>{isLoadingFoundation ? 'Memuat...' : 'Muat Ulang'}</span>
+              </button>
+            </div>
+          </div>
+
+          {foundationError && (
+            <div className="bg-rose-50 border border-rose-200 text-rose-800 rounded-xl p-3 text-xs flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>Gagal memuat data lintas unit: {foundationError}</span>
+              </div>
+              <button
+                onClick={() => loadFoundationData(selectedAcademicYear?.name)}
+                className="px-2.5 py-1 bg-rose-700 text-white rounded-lg text-[11px] font-bold hover:bg-rose-800"
+              >
+                Coba Lagi
+              </button>
+            </div>
+          )}
+
+          {isLoadingFoundation && !foundationData ? (
+            <div className="bg-white rounded-xl border border-slate-200 p-10 text-center space-y-2">
+              <RefreshCw className="w-6 h-6 text-amber-700 animate-spin mx-auto" />
+              <p className="text-xs font-semibold text-slate-600">
+                Mengambil data gabungan dari database TK/SD IT &amp; SMP/SMA IT...
+              </p>
+            </div>
+          ) : foundationData ? (
+            <>
+              {/* Grand Total Summary Cards */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <div className="bg-white rounded-xl p-3 border border-slate-200 shadow-2xs">
+                  <div className="flex items-center justify-between text-slate-500 text-[11px] font-semibold">
+                    <span>Total Siswa (4 Unit)</span>
+                    <Users className="w-4 h-4 text-amber-700" />
+                  </div>
+                  <p className="text-lg font-black text-slate-900 mt-1">
+                    {foundationData.grandTotal.students.toLocaleString('id-ID')} <span className="text-xs font-semibold text-slate-500">siswa</span>
+                  </p>
+                </div>
+
+                <div className="bg-white rounded-xl p-3 border border-slate-200 shadow-2xs">
+                  <div className="flex items-center justify-between text-slate-500 text-[11px] font-semibold">
+                    <span>Total Tagihan Yayasan</span>
+                    <Receipt className="w-4 h-4 text-slate-600" />
+                  </div>
+                  <p className="text-lg font-black text-slate-900 mt-1">
+                    Rp{foundationData.grandTotal.bills.toLocaleString('id-ID')}
+                  </p>
+                </div>
+
+                <div className="bg-white rounded-xl p-3 border border-emerald-200 shadow-2xs">
+                  <div className="flex items-center justify-between text-emerald-700 text-[11px] font-semibold">
+                    <span>Total Pemasukan Yayasan</span>
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                  </div>
+                  <p className="text-lg font-black text-emerald-700 mt-1">
+                    Rp{foundationData.grandTotal.paid.toLocaleString('id-ID')}
+                  </p>
+                  <p className="text-[10px] font-bold text-emerald-600 mt-0.5">
+                    Kolektibilitas: {foundationData.grandTotal.collectionRate.toFixed(1)}%
+                  </p>
+                </div>
+
+                <div className="bg-white rounded-xl p-3 border border-rose-200 shadow-2xs">
+                  <div className="flex items-center justify-between text-rose-700 text-[11px] font-semibold">
+                    <span>Total Tunggakan Yayasan</span>
+                    <AlertCircle className="w-4 h-4 text-rose-600" />
+                  </div>
+                  <p className="text-lg font-black text-rose-600 mt-1">
+                    Rp{foundationData.grandTotal.arrears.toLocaleString('id-ID')}
+                  </p>
+                </div>
+              </div>
+
+              {/* 4-Unit Breakdown Table */}
+              <div className="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead className="bg-slate-100 border-b border-slate-200">
+                      <tr className="text-slate-600 font-bold uppercase tracking-wider text-[10px]">
+                        <th className="py-2.5 px-3 w-10 text-center">No</th>
+                        <th className="py-2.5 px-3 min-w-[140px]">Jenjang Unit</th>
+                        <th className="py-2.5 px-3 text-center min-w-[90px]">Sumber DB</th>
+                        <th className="py-2.5 px-3 text-center min-w-[90px]">Jumlah Siswa</th>
+                        <th className="py-2.5 px-3 text-right min-w-[120px]">Total Tagihan</th>
+                        <th className="py-2.5 px-3 text-right min-w-[120px]">Total Pemasukan</th>
+                        <th className="py-2.5 px-3 text-right min-w-[120px]">Total Tunggakan</th>
+                        <th className="py-2.5 px-3 text-center min-w-[100px]">Kolektibilitas</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 font-medium">
+                      {foundationData.units.map((u, idx) => {
+                        const isTkSd = u.unit === 'TK IT' || u.unit === 'SD IT';
+                        return (
+                          <tr key={u.unit} className="hover:bg-slate-50/60">
+                            <td className="py-2.5 px-3 text-center text-slate-400 font-bold">{idx + 1}</td>
+                            <td className="py-2.5 px-3 font-bold text-slate-800 whitespace-nowrap">{u.unit}</td>
+                            <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                              <span
+                                className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  isTkSd
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-emerald-100 text-emerald-800'
+                                }`}
+                              >
+                                {isTkSd ? 'Portal TK/SD' : 'Portal SMP/SMA'}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 text-center font-bold text-slate-700 whitespace-nowrap">
+                              {u.totalStudents.toLocaleString('id-ID')} siswa
+                            </td>
+                            <td className="py-2.5 px-3 text-right text-slate-700 whitespace-nowrap">
+                              Rp{u.totalBills.toLocaleString('id-ID')}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-bold text-emerald-700 whitespace-nowrap">
+                              Rp{u.totalPaid.toLocaleString('id-ID')}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-bold text-rose-600 whitespace-nowrap">
+                              Rp{u.totalArrears.toLocaleString('id-ID')}
+                            </td>
+                            <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                              <span
+                                className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-black ${
+                                  u.collectionRate >= 80
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : u.collectionRate >= 40
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-rose-100 text-rose-800'
+                                }`}
+                              >
+                                {u.collectionRate.toFixed(1)}%
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                    <tfoot className="bg-slate-100 border-t-2 border-slate-300">
+                      <tr className="font-black text-slate-900 text-xs">
+                        <td className="py-2.5 px-3 text-center" colSpan={3}>
+                          GRAND TOTAL YAYASAN (4 UNIT)
+                        </td>
+                        <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                          {foundationData.grandTotal.students.toLocaleString('id-ID')} siswa
+                        </td>
+                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                          Rp{foundationData.grandTotal.bills.toLocaleString('id-ID')}
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-emerald-800 whitespace-nowrap">
+                          Rp{foundationData.grandTotal.paid.toLocaleString('id-ID')}
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-rose-700 whitespace-nowrap">
+                          Rp{foundationData.grandTotal.arrears.toLocaleString('id-ID')}
+                        </td>
+                        <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                          {foundationData.grandTotal.collectionRate.toFixed(1)}%
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              </div>
+            </>
+          ) : null}
+        </div>
       )}
     </div>
   );

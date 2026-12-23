@@ -20,12 +20,12 @@ jobs:
       - name: Setup Node.js Runtime
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '22'
           cache: 'npm'
 
-      - name: Install Dependensi Automation
+      - name: Install Dependensi Project & Automation
         run: |
-          npm install @supabase/supabase-js playwright dotenv
+          npm install --no-audit --no-fund
 
       - name: Install Playwright Chromium & Dependencies
         run: |
