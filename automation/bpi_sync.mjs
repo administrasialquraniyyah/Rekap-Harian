@@ -186,11 +186,17 @@ export async function scrapeBpiTransactions(options = {}) {
 
   try {
     console.log(`📍 Mengakses: ${bpiUrl}`);
-    await page.goto(bpiUrl, { waitUntil: 'networkidle', timeout: 45000 });
+    await page.goto(bpiUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
+
+    // Tunggu Angular SPA selesai redirect ke Keycloak SSO atau langsung render tabel
+    await page.waitForSelector('#password, input[type="password"], table tbody tr, mat-row, [role="row"]', {
+      timeout: 30000
+    }).catch(() => {});
+    await page.waitForTimeout(1500);
 
     // 1. Cek apakah diarahkan ke halaman login
     const currentUrl = page.url();
-    console.log(`🔗 URL saat ini: ${currentUrl}`);
+    console.log(`🔗 URL saat ini: ${currentUrl} (${await page.title()})`);
 
     const hasLoginForm = await page.$('#password, input[type="password"]');
     if (hasLoginForm) {
