@@ -1,0 +1,42 @@
+name: Sinkronisasi Core Banking (Impay) Otomatis
+
+on:
+  schedule:
+    # Berjalan setiap hari pukul 08:15 WIB (01:15 UTC)
+    - cron: '15 1 * * *'
+  workflow_dispatch:
+
+jobs:
+  cbs-sync:
+    name: Eksekusi Cloud Worker Core Banking
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js Runtime
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install Dependensi Project & Automation
+        run: |
+          npm install --no-audit --no-fund
+
+      - name: Install Playwright Chromium & Dependencies
+        run: |
+          npx playwright install chromium --with-deps
+
+      - name: Jalankan Sinkronisasi CBS Impay ke Supabase
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL || 'https://iryeosxfpeeeeeyzonsa.supabase.co' }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          CBS_URL: 'https://alquraniyah.impay.website/cbs/home#!'
+          CBS_USERNAME: ${{ secrets.CBS_USERNAME }}
+          CBS_PASSWORD: ${{ secrets.CBS_PASSWORD }}
+          HEADLESS: 'true'
+        run: |
+          node automation/cbs_sync.mjs
