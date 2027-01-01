@@ -103,6 +103,54 @@ export function getTodayWIB() {
   return d; // Format: YYYY-MM-DD
 }
 
+const INDONESIAN_MONTHS = {
+  januari: '01', februari: '02', maret: '03', april: '04',
+  mei: '05', juni: '06', juli: '07', agustus: '08',
+  september: '09', oktober: '10', november: '11', desember: '12',
+  jan: '01', feb: '02', mar: '03', apr: '04',
+  jun: '06', jul: '07', agu: '08', ags: '08',
+  sep: '09', okt: '10', nov: '11', des: '12'
+};
+
+/**
+ * Parsing tanggal Indonesia dari BPI Maja (contoh: "Jumat, 1 Januari 2027 17:26:21") -> "2027-01-01"
+ */
+export function parseBpiDateToYMD(rawDate) {
+  if (!rawDate) return getTodayWIB();
+  const s = String(rawDate).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+
+  const match = s.match(/(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})/);
+  if (match) {
+    const day = match[1].padStart(2, '0');
+    const monthName = match[2].toLowerCase();
+    const year = match[3];
+    const monthNum = INDONESIAN_MONTHS[monthName];
+    if (monthNum) return `${year}-${monthNum}-${day}`;
+  }
+
+  const slashMatch = s.match(/(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
+  if (slashMatch) {
+    return `${slashMatch[3]}-${slashMatch[2].padStart(2, '0')}-${slashMatch[1].padStart(2, '0')}`;
+  }
+
+  return getTodayWIB();
+}
+
+/**
+ * Mendapatkan nama bulan SPP dari tanggal YYYY-MM-DD
+ */
+export function getMonthNameFromYMD(ymd) {
+  if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return null;
+  const monthIdx = parseInt(ymd.split('-')[1], 10);
+  const map = {
+    1: 'Januari', 2: 'Februari', 3: 'Maret', 4: 'April',
+    5: 'Mei', 6: 'Juni', 7: 'Juli', 8: 'Agustus',
+    9: 'September', 10: 'Oktober', 11: 'November', 12: 'Desember'
+  };
+  return map[monthIdx] || null;
+}
+
 /**
  * Scraper Playwright: Mengambil data transaksi dari portal BPI Maja
  */
@@ -204,20 +252,30 @@ export async function scrapeBpiTransactions(options = {}) {
       const row = rows[i];
       const cols = await row.$$eval(cellSelector, els => els.map(el => (el.innerText || '').trim()));
       
-      if (cols.length >= 4) {
-        // Asumsi format kolom umum portal BPI (No Ref / Waktu / Identitas / Nominal / Status)
-        const refNumber = cols[0] || `BPI-ROW-${i + 1}`;
-        const rawDate = cols[1] || getTodayWIB();
-        const rawStudent = cols[2] || '';
-        const rawAmount = cols[3] || '0';
-        const rawNotes = cols[4] || 'Pembayaran BPI Maja';
+      if (cols.length >= 5) {
+        // Format kolom aktual portal BPI Maja (https://bpi.maja.id/payment):
+        // cols[0]: Tanggal (e.g. "Jumat, 1 Januari 2027 17:26:21")
+        // cols[1]: No. Tagihan (e.g. "DUSMA202630654")
+        // cols[2]: No. Pembayaran / NIS (e.g. "103210282")
+        // cols[3]: Nama Siswa (e.g. "Muhammad Irsyad Hasyan")
+        // cols[4]: Nominal (e.g. "1.300.000")
+        const rawDate = cols[0] || getTodayWIB();
+        const refNumber = cols[1] || `BPI-ROW-${i + 1}`;
+        const nisNumber = cols[2] || '';
+        const studentName = cols[3] || '';
+        const rawAmount = cols[4] || '0';
+        const parsedDate = parseBpiDateToYMD(rawDate);
+        const amount = parseCurrency(rawAmount);
+
+        if (!studentName || amount <= 0) continue;
 
         transactions.push({
           bpiRef: refNumber,
-          paymentDate: rawDate,
-          studentIdentifier: rawStudent,
-          amount: parseCurrency(rawAmount),
-          notes: rawNotes,
+          paymentDate: parsedDate,
+          nis: nisNumber,
+          studentIdentifier: studentName,
+          amount,
+          notes: `Pembayaran BPI Maja (${refNumber})`,
           rawCols: cols
         });
       }
@@ -351,8 +409,8 @@ export async function syncBpiToSupabase(transactions) {
 
     // C. Proses Input Pembayaran & Alokasi Tagihan
     try {
-      const paymentDate = trx.paymentDate || getTodayWIB();
-      const detectedMonth = detectSppMonth(trx.notes) || detectSppMonth(trx.bpiRef);
+      const paymentDate = parseBpiDateToYMD(trx.paymentDate);
+      const detectedMonth = detectSppMonth(trx.notes) || detectSppMonth(trx.bpiRef) || getMonthNameFromYMD(paymentDate);
 
       // Cari atau buat tagihan (bill) yang sesuai
       let targetBillId;
