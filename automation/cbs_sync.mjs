@@ -137,6 +137,7 @@ export async function scrapeCbsTransactions() {
         if (!jenisRekening.toUpperCase().includes('SPP')) continue;
 
         const rawDate = cols[0] || getTodayWIB();
+        const accountNo = cols[1] || '';
         const nis = cols[3] || '';
         const studentName = cols[4] || '';
         const receiptNo = cols[8] || `CBS-ROW-${i + 1}`;
@@ -145,7 +146,7 @@ export async function scrapeCbsTransactions() {
         if (!studentName || amount <= 0) continue;
 
         transactions.push({
-          cbsRef: receiptNo,
+          cbsRef: accountNo ? `${receiptNo}-${accountNo}` : receiptNo,
           paymentDate: parseBpiDateToYMD(rawDate),
           nis,
           studentIdentifier: studentName,
