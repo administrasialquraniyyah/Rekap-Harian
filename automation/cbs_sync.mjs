@@ -299,13 +299,17 @@ export async function syncCbsToSupabase(transactions) {
     }
   }
 
-  await supabase.from('audit_logs').insert([{
-    user_id: 'cbs-cloud-worker',
-    action: 'IMPORT',
-    entity_type: 'CBS_IMPAY_SYNC',
-    entity_id: `CBS-SYNC-${Date.now()}`,
-    new_data: { totalSuccess, totalSkipped, totalUnmatched, totalErrors, sync_date: getTodayWIB() },
-  }]).catch(() => {});
+  try {
+    await supabase.from('audit_logs').insert([{
+      user_id: 'cbs-cloud-worker',
+      action: 'IMPORT',
+      entity_type: 'CBS_IMPAY_SYNC',
+      entity_id: `CBS-SYNC-${Date.now()}`,
+      new_data: { totalSuccess, totalSkipped, totalUnmatched, totalErrors, sync_date: getTodayWIB() },
+    }]);
+  } catch {
+    // Abaikan jika gagal menulis audit log
+  }
 
   console.log(`\n📊 Rekap CBS: Berhasil=${totalSuccess}, Duplikat=${totalSkipped}, TakCocok=${totalUnmatched}, Error=${totalErrors}`);
 }
