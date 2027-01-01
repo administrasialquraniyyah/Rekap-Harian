@@ -88,11 +88,19 @@ export async function scrapeCbsTransactions() {
 
     // Navigasi menu: LAPORAN -> SIMPANAN -> LAPORAN TRANSAKSI TABUNGAN
     console.log('📂 Membuka menu LAPORAN -> SIMPANAN -> LAPORAN TRANSAKSI TABUNGAN...');
-    await page.locator('a:has-text("LAPORAN"), span:has-text("LAPORAN")').first().click().catch(() => {});
+    await page.getByText('LAPORAN', { exact: true }).first().click();
     await page.waitForTimeout(500);
-    await page.locator('a:has-text("SIMPANAN"), span:has-text("SIMPANAN")').first().click().catch(() => {});
+    // Klik SIMPANAN yang berada di dalam menu LAPORAN (biasanya yang terakhir/terlihat)
+    const simpananMenus = page.locator('a').filter({ hasText: /^\s*SIMPANAN\s*$/ });
+    const simCount = await simpananMenus.count();
+    for (let i = simCount - 1; i >= 0; i--) {
+      if (await simpananMenus.nth(i).isVisible()) {
+        await simpananMenus.nth(i).click();
+        break;
+      }
+    }
     await page.waitForTimeout(500);
-    await page.locator('a:has-text("LAPORAN TRANSAKSI TABUNGAN"), span:has-text("LAPORAN TRANSAKSI TABUNGAN")').first().click();
+    await page.getByText('LAPORAN TRANSAKSI TABUNGAN', { exact: true }).first().click();
     await page.waitForTimeout(1500);
 
     // Klik tombol Proses untuk memuat data transaksi hari ini
