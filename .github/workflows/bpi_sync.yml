@@ -6,6 +6,15 @@ on:
     - cron: '0 1 * * *'
   workflow_dispatch:
     # Memungkinkan pemicuan manual kapan saja dari antarmuka GitHub Actions
+    inputs:
+      start_date:
+        description: 'Tanggal Mulai (YYYY-MM-DD, opsional, contoh: 2026-12-20)'
+        required: false
+        type: string
+      end_date:
+        description: 'Tanggal Akhir (YYYY-MM-DD, opsional, contoh: 2026-12-31)'
+        required: false
+        type: string
 
 jobs:
   bpi-sync:
@@ -39,5 +48,7 @@ jobs:
           BPI_USERNAME: ${{ secrets.BPI_USERNAME }}
           BPI_PASSWORD: ${{ secrets.BPI_PASSWORD }}
           HEADLESS: 'true'
+          START_DATE: ${{ github.event.inputs.start_date || '' }}
+          END_DATE: ${{ github.event.inputs.end_date || '' }}
         run: |
           node automation/bpi_sync.mjs

@@ -241,6 +241,29 @@ export async function scrapeBpiTransactions(options = {}) {
     }
 
     // 2. Navigasi / Tunggu tabel pembayaran render
+    const startDate = (process.env.START_DATE || '').trim();
+    const endDate = (process.env.END_DATE || '').trim();
+    if (startDate || endDate) {
+      console.log(`📅 Filter rentang tanggal aktif: ${startDate || '...'} s.d. ${endDate || '...'}`);
+      const dateInputs = await page.$$('input[type="date"]');
+      if (dateInputs.length >= 2) {
+        if (startDate) await dateInputs[0].fill(startDate);
+        if (endDate) await dateInputs[1].fill(endDate);
+        const filterBtn = await page.$('button:has-text("Filter"), button:has-text("Cari"), button:has-text("Tampilkan"), button[type="submit"]');
+        if (filterBtn) {
+          await filterBtn.click();
+          await page.waitForTimeout(2000);
+        }
+      } else if (dateInputs.length === 1 && startDate) {
+        await dateInputs[0].fill(startDate);
+        const filterBtn = await page.$('button:has-text("Filter"), button:has-text("Cari"), button:has-text("Tampilkan"), button[type="submit"]');
+        if (filterBtn) {
+          await filterBtn.click();
+          await page.waitForTimeout(2000);
+        }
+      }
+    }
+
     console.log('⏳ Menunggu data transaksi termuat...');
     await page.waitForSelector('table tbody tr, mat-row, [role="row"]', { timeout: 15000 }).catch(() => {});
     await page.waitForTimeout(2000);
@@ -274,6 +297,11 @@ export async function scrapeBpiTransactions(options = {}) {
         const amount = parseCurrency(rawAmount);
 
         if (!studentName || amount <= 0) continue;
+
+        const matchDate = rawDate.match(/\d{4}-\d{2}-\d{2}/);
+        const normalizedDate = matchDate ? matchDate[0] : rawDate;
+        if (startDate && /^\d{4}-\d{2}-\d{2}$/.test(normalizedDate) && normalizedDate < startDate) continue;
+        if (endDate && /^\d{4}-\d{2}-\d{2}$/.test(normalizedDate) && normalizedDate > endDate) continue;
 
         transactions.push({
           bpiRef: refNumber,
